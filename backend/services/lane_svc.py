@@ -23,6 +23,123 @@ def get_item(item_id: int) -> dict[str, Any] | None:
         return _row(r) if r else None
 
 
+def get_by_code(lane_code: str) -> dict[str, Any] | None:
+    """按廊道编码读名册详情（含精确温区码 zone_code 与设定温度）。"""
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT * FROM lane_zone WHERE lane_code=?", (lane_code,)
+        ).fetchone()
+        return _row(r) if r else None
+
+
+def get_zone_code(lane_code: str) -> str | None:
+    lane = get_by_code(lane_code)
+    code = (lane or {}).get("zone_code")
+    return str(code) if code not in (None, "") else None
+
+
+def zone_light_for_box(box_code: str) -> dict[str, Any]:
+    """廊道名册温区灯（coldspan-11）。
+
+    只认精确温区码那一套：以冷链快照的箱面精确码为应入码，以该箱最新
+    「正式收货」行所落廊道的实挂精确码为实际码。无正式集合 / 码不一致 /
+    旧行未凿码，一律不亮匹配绿灯；列表不得把错配涂成匹配。
+    """
+    with connect() as conn:
+        snap = conn.execute(
+            "SELECT * FROM cold_chain_snapshot WHERE box_code=?", (box_code,)
+        ).fetchone()
+        formal = conn.execute(
+            "SELECT * FROM intake_lot WHERE box_code=? AND status='正式收货' "
+            "ORDER BY id DESC LIMIT 1",
+            (box_code,),
+        ).fetchone()
+        lane = None
+        if formal is not None:
+            lane = conn.execute(
+                "SELECT * FROM lane_zone WHERE lane_code=?",
+                (formal["lane_code"],),
+            ).fetchone()
+
+    required_code = str(dict(snap).get("zone_code") or "").strip() if snap else ""
+    if formal is None:
+        return {
+            "box_code": box_code,
+            "light": "无正式",
+            "match": False,
+            "required_zone_code": required_code or None,
+            "lane_code": None,
+            "actual_zone_code": None,
+            "carved_zone_code": None,
+            "temp_set_c": None,
+            "reason": "无正式收货集合：温区灯不得亮匹配（错区影子只在旁路账册）",
+            "read_set": "正式集合 intake_lot(status=正式收货) × lane_zone.zone_code × cold_chain_snapshot.zone_code",
+        }
+
+    formal_map = dict(formal)
+    lane_map = dict(lane) if lane else None
+    lane_code = str(formal_map.get("lane_code") or "")
+    actual_code = str((lane_map or {}).get("zone_code") or "").strip()
+    carved_code = str(formal_map.get("zone_code") or "").strip()
+    temp_set = (lane_map or {}).get("temp_set_c")
+    # 三码全等才算精确匹配：箱面快照码 == 廊道实挂码 == 收货凿入码。
+    matched = bool(required_code and actual_code and carved_code
+                   and required_code == actual_code == carved_code)
+    if matched:
+        return {
+            "box_code": box_code,
+            "light": "匹配",
+            "match": True,
+            "required_zone_code": required_code,
+            "lane_code": lane_code,
+            "actual_zone_code": actual_code,
+            "carved_zone_code": carved_code,
+            "temp_set_c": temp_set,
+            "reason": f"精确温区码一致：{box_code} 应入 {required_code}，廊道 {lane_code} 实挂 {actual_code}",
+            "read_set": "正式集合 intake_lot(status=正式收货) × lane_zone.zone_code × cold_chain_snapshot.zone_code",
+        }
+    parts = [
+        f"温区灯判错配：{box_code} 箱面精确码「{required_code or '无快照码'}」",
+        f"最新正式行落廊道 {lane_code} 实挂码「{actual_code or '缺失'}」",
+        f"收货行凿入码「{carved_code or '未凿码（旧写口）'}」",
+    ]
+    if temp_set is not None:
+        parts.append(f"廊道设定 {temp_set}℃")
+    return {
+        "box_code": box_code,
+        "light": "错配",
+        "match": False,
+        "required_zone_code": required_code or None,
+        "lane_code": lane_code,
+        "actual_zone_code": actual_code or None,
+        "carved_zone_code": carved_code or None,
+        "temp_set_c": temp_set,
+        "reason": "，".join(parts) + "；名册灯不得假称匹配",
+        "read_set": "正式集合 intake_lot(status=正式收货) × lane_zone.zone_code × cold_chain_snapshot.zone_code",
+    }
+
+
+def roster_zone_lights(box_codes: list[str] | None = None) -> list[dict[str, Any]]:
+    """名册温区灯集合：默认覆盖有冷链快照或正式收货的全部箱。"""
+    with connect() as conn:
+        if box_codes:
+            codes = list(box_codes)
+        else:
+            rows = conn.execute(
+                "SELECT box_code FROM cold_chain_snapshot UNION "
+                "SELECT box_code FROM intake_lot WHERE status='正式收货'"
+            ).fetchall()
+            codes = [str(r["box_code"]) for r in rows]
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for code in codes:
+        if code in seen:
+            continue
+        seen.add(code)
+        out.append(zone_light_for_box(code))
+    return out
+
+
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", '停用')
@@ -38,10 +155,14 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["temp_set_c"] = float(data["temp_set_c"])
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
-    cols = ['lane_code', 'zone_name', 'temp_set_c', 'status', 'note', 'created_at', 'updated_at']
+    cols = ['lane_code', 'zone_name', 'temp_set_c', 'zone_code', 'status', 'note', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     with connect() as conn:
-        cur = conn.execute("INSERT INTO lane_zone (lane_code, zone_name, temp_set_c, status, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", values)
+        cur = conn.execute(
+            "INSERT INTO lane_zone (lane_code, zone_name, temp_set_c, zone_code, status, note, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            values,
+        )
         conn.commit()
         item_id = int(cur.lastrowid)
     audit("lane_zone", item_id, "create", "廊道名册写入", actor)

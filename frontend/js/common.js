@@ -4,6 +4,7 @@ window.CS = {
     id: "编号",
     lane_code: "廊道编码",
     zone_name: "温区名称",
+    zone_code: "精确温区码",
     temp_set_c: "设定℃",
     status: "状态",
     note: "备注",
@@ -56,6 +57,13 @@ window.CS = {
     "未齐": "st-warn",
     "待贯验": "st-warn",
     "已贯验": "st-ok",
+    "匹配": "st-ok",
+    "错配": "st-bad",
+    "无正式": "st-warn",
+    "错区旁路": "st-warn",
+    "错区条": "st-bad",
+    "占用中": "st-warn",
+    "已释放": "st-ok",
   },
   esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (c) => ({
@@ -198,7 +206,7 @@ window.CS = {
       out.textContent = String(e.message || e);
     }
   },
-  bindPage({ active, apiBase, preferredKeys, formMap }) {
+  bindPage({ active, apiBase, preferredKeys, formMap, afterReload, refreshOnError }) {
     async function reload() {
       const data = await CS.api("GET", apiBase);
       CS.renderTable(document.getElementById("data-table"), data.items, preferredKeys);
@@ -210,6 +218,9 @@ window.CS = {
           `标题：${s.title}\n总数：${s.total}\n按状态：${JSON.stringify(s.by_status, null, 2)}`;
       }
       await CS.loadOverview();
+      if (typeof afterReload === "function") {
+        try { await afterReload(); } catch (e) { console.warn("afterReload failed", e); }
+      }
     }
     document.getElementById("action-form")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
@@ -231,6 +242,10 @@ window.CS = {
         await reload();
       } catch (e) {
         CS.flash(String(e.message || e), true);
+        // 立时拒回刷：被拒写入（如温区错配）后立即重读，旁路错区条与拒因随之刷新。
+        if (refreshOnError) {
+          try { await reload(); } catch (_) { /* 重读失败不掩盖原始拒因 */ }
+        }
       }
     });
     document.getElementById("btn-refresh")?.addEventListener("click", () => reload());

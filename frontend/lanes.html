@@ -14,6 +14,18 @@
       <p id="session-banner" class="session-banner">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash-bar hidden"></div>
+    <section class="panel panel-zone-light">
+      <div class="panel-head">
+        <h2>樊冷箱14 · 廊道温区灯（精确码比对）</h2>
+        <button type="button" id="btn-zone-light">对灯</button>
+      </div>
+      <div class="cross-row">
+        <label>箱号<input id="zone-light-box" value="樊冷箱14" /></label>
+      </div>
+      <div id="zone-light-out"></div>
+      <pre id="zone-light-detail" class="summary-box"></pre>
+      <p class="chain-note">灯只读「正式收货集合 × 廊道精确温区码 × 冷链快照码」；错配或无正式行绝不亮匹配绿。</p>
+    </section>
     <section class="panel">
       <div class="panel-head">
         <h2>当前数据</h2>
@@ -27,6 +39,7 @@
         <label>廊道编码<input name="lane_code" type="text" required /></label>
         <label>温区名称<input name="zone_name" type="text" required /></label>
         <label>设定温度℃<input name="temp_set_c" type="number" required /></label>
+        <label>精确温区码<input name="zone_code" type="text" placeholder="如 F11-ZC-FRZ-18" /></label>
         <label>状态（启用/停用）<input name="status" type="text" required /></label>
         <label>备注<input name="note" type="text" /></label>
         <button type="submit" data-write-only>提交本页写入</button>

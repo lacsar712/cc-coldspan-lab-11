@@ -1,7 +1,13 @@
 # -*- coding: utf-8 -*-
-"""冷链跨段 · 超温事件服务。"""
+"""冷链跨段 · 超温事件服务。
+
+coldspan-11：本服务同时持有「廊道占用锁」写口（lane_occupation）。
+两席并发把同一箱收进同一廊道键时，靠 UNIQUE 部分索引 + 原子 INSERT
+保证只有一笔活跃占用成功，第二笔抛 OccupationConflict。
+"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
@@ -9,6 +15,14 @@ from db import audit, connect, now_iso
 
 def _row(r: Any) -> dict[str, Any]:
     return dict(r)
+
+
+class OccupationConflict(RuntimeError):
+    """同一廊道键 + 同一箱已有活跃占用，并发第二席被拒。"""
+
+    def __init__(self, message: str, *, occupation: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.occupation = occupation
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -21,6 +35,125 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute("SELECT * FROM excursion WHERE id=?", (item_id,)).fetchone()
         return _row(r) if r else None
+
+
+def claim_corridor_occupation(
+    *,
+    occ_key: str,
+    lane_code: str,
+    box_code: str,
+    zone_code: str | None = None,
+    fingerprint: str | None = None,
+    actor: str = "system",
+    seat: str | None = None,
+) -> dict[str, Any]:
+    """廊道占用锁写口：原子抢占 (occ_key, box_code) 的活跃占用。
+
+    lock_key 为全局唯一占位键；ux_lane_occupation_active 部分唯一索引
+    只约束 status='占用中' 的行，释放后允许再次占用。并发两席必有一笔
+    命中 IntegrityError → OccupationConflict，不会各成功一次。
+    """
+    occ_key = str(occ_key or "").strip()
+    lane_code = str(lane_code or "").strip()
+    box_code = str(box_code or "").strip()
+    if not occ_key or not lane_code or not box_code:
+        raise ValueError("廊道占用缺少 occ_key/lane_code/box_code")
+    lock_key = f"{occ_key}::{box_code}"
+    ts = now_iso()
+    with connect() as conn:
+        try:
+            cur = conn.execute(
+                "INSERT INTO lane_occupation ("
+                "lock_key, occ_key, lane_code, zone_code, box_code, fingerprint, "
+                "actor, seat, status, claimed_at, released_at, created_at, updated_at"
+                ") VALUES (?,?,?,?,?,?,?,?, '占用中', ?, NULL, ?, ?)",
+                (
+                    lock_key, occ_key, lane_code, zone_code, box_code, fingerprint,
+                    actor, seat or actor, ts, ts, ts,
+                ),
+            )
+            conn.commit()
+            occ_id = int(cur.lastrowid)
+        except sqlite3.IntegrityError as e:
+            conn.rollback()
+            existing = conn.execute(
+                "SELECT * FROM lane_occupation WHERE lock_key=? AND status='占用中' "
+                "ORDER BY id LIMIT 1",
+                (lock_key,),
+            ).fetchone()
+            occ_map = dict(existing) if existing else None
+            winner = (occ_map or {}).get("seat") or (occ_map or {}).get("actor") or "另一席"
+            raise OccupationConflict(
+                f"同一廊道键 {occ_key} 对箱 {box_code} 已被 {winner} 占用，"
+                "不收下第二笔错区货（并发占用锁拒绝）",
+                occupation=occ_map,
+            ) from e
+        row = conn.execute(
+            "SELECT * FROM lane_occupation WHERE id=?", (occ_id,)
+        ).fetchone()
+    audit(
+        "lane_occupation",
+        occ_id,
+        "claim",
+        f"廊道占用 {occ_key} / {box_code} / {seat or actor}",
+        actor,
+    )
+    return _row(row)
+
+
+def list_occupations(
+    occ_key: str | None = None,
+    box_code: str | None = None,
+    status: str | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    with connect() as conn:
+        sql = "SELECT * FROM lane_occupation WHERE 1=1"
+        params: list[Any] = []
+        if occ_key:
+            sql += " AND occ_key=?"
+            params.append(occ_key)
+        if box_code:
+            sql += " AND box_code=?"
+            params.append(box_code)
+        if status:
+            sql += " AND status=?"
+            params.append(status)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(sql, params).fetchall()
+    return [_row(x) for x in rows]
+
+
+def release_occupation(occupation_id: int, actor: str) -> dict[str, Any]:
+    old = None
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT * FROM lane_occupation WHERE id=?", (occupation_id,)
+        ).fetchone()
+        if r is None:
+            raise ValueError("占用记录不存在")
+        old = dict(r)
+        if old.get("status") != "占用中":
+            return old
+        ts = now_iso()
+        conn.execute(
+            "UPDATE lane_occupation SET status='已释放', released_at=?, updated_at=? "
+            "WHERE id=?",
+            (ts, ts, occupation_id),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM lane_occupation WHERE id=?", (occupation_id,)
+        ).fetchone()
+    audit(
+        "lane_occupation",
+        occupation_id,
+        "release",
+        f"廊道占用释放 {old.get('occ_key')} / {old.get('box_code')}",
+        actor,
+    )
+    return _row(row)
 
 
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:

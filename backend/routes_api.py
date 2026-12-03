@@ -169,6 +169,82 @@ def _bind_crud(svc: Any, prefix: str, tag: str) -> list[Callable[..., Any]]:
     return [list_items, summary, risks, get_one, create, set_status, search]
 
 
+@get("/api/intake/bypass/fingerprints")
+async def api_bypass_fingerprints(request: Request) -> dict[str, Any]:
+    _user(request)
+    box = str(request.query_params.get("box") or "").strip() or None
+    return {"items": intake_svc.list_bypass_fingerprints(box)}
+
+
+@get("/api/intake/bypass/ledger")
+async def api_bypass_ledger(request: Request) -> dict[str, Any]:
+    _user(request)
+    box = str(request.query_params.get("box") or "").strip() or None
+    return {"items": intake_svc.list_bypass_ledger(box)}
+
+
+@get("/api/intake/bypass/reconcile")
+async def api_bypass_reconcile(request: Request) -> dict[str, Any]:
+    _user(request)
+    return intake_svc.reconcile_shadows()
+
+
+@get("/api/intake/bypass-shadow/{shadow_id:int}")
+async def api_bypass_shadow_one(request: Request, shadow_id: int) -> dict[str, Any]:
+    _user(request)
+    item = intake_svc.get_bypass_shadow(shadow_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="旁路影子记录不存在")
+    return {"item": item}
+
+
+@get("/api/lanes/zone-light")
+async def api_lane_zone_light(request: Request) -> dict[str, Any]:
+    _user(request)
+    box = str(request.query_params.get("box") or "樊冷箱14").strip()
+    return {"light": lane_svc.zone_light_for_box(box)}
+
+
+@get("/api/lanes/zone-lights")
+async def api_lane_zone_lights(request: Request) -> dict[str, Any]:
+    _user(request)
+    return {"items": lane_svc.roster_zone_lights()}
+
+
+@get("/api/corridor/occupations")
+async def api_corridor_occupations(request: Request) -> dict[str, Any]:
+    _user(request)
+    occ_key = str(request.query_params.get("occ_key") or "").strip() or None
+    box = str(request.query_params.get("box") or "").strip() or None
+    status = str(request.query_params.get("status") or "").strip() or None
+    return {
+        "items": excursion_svc.list_occupations(
+            occ_key=occ_key, box_code=box, status=status
+        )
+    }
+
+
+@post("/api/corridor/occupations", sync_to_thread=True)
+def api_corridor_occupy(request: Request, data: dict[str, Any]) -> dict[str, Any]:
+    # 同步处理函数：Litestar 放入线程池执行，两席并发请求才会真正同时抢占锁。
+    u = _require_write(request)
+    try:
+        occ = excursion_svc.claim_corridor_occupation(
+            occ_key=str(data.get("occ_key") or ""),
+            lane_code=str(data.get("lane_code") or ""),
+            box_code=str(data.get("box_code") or ""),
+            zone_code=data.get("zone_code") or None,
+            fingerprint=data.get("fingerprint") or None,
+            actor=u["username"],
+            seat=str(data.get("seat") or u.get("label") or u["username"]),
+        )
+    except excursion_svc.OccupationConflict as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"item": occ}
+
+
 API_HANDLERS: list[Any] = [
     api_session,
     api_login,
@@ -178,6 +254,14 @@ API_HANDLERS: list[Any] = [
     api_policy,
     api_health,
     api_linkage_evaluate,
+    api_bypass_fingerprints,
+    api_bypass_ledger,
+    api_bypass_reconcile,
+    api_bypass_shadow_one,
+    api_lane_zone_light,
+    api_lane_zone_lights,
+    api_corridor_occupations,
+    api_corridor_occupy,
     *_bind_crud(lane_svc, "/api/lanes", "lanes"),
     *_bind_crud(intake_svc, "/api/intake", "intake"),
     *_bind_crud(logger_svc, "/api/loggers", "loggers"),

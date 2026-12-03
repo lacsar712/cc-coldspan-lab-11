@@ -172,3 +172,26 @@ button:disabled, .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
   }
   .drawer .brand, .drawer-sub { grid-column: 1 / -1; }
 }
+
+/* coldspan-11 · 温区灯与旁路指纹集 */
+.zone-light-box { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; margin: 0.4rem 0 0.6rem; }
+.zone-lamp {
+  width: 1.15rem; height: 1.15rem; border-radius: 50%;
+  display: inline-block; flex: 0 0 auto;
+  border: 2px solid rgba(22,51,58,0.25);
+  background: #cdd9dc;
+}
+.zone-lamp.match { background: #22c08a; box-shadow: 0 0 10px rgba(34,192,138,0.75); border-color: #0e7c66; }
+.zone-lamp.mismatch { background: #e5484d; box-shadow: 0 0 10px rgba(229,72,77,0.8); border-color: #b42318; }
+.zone-lamp.none { background: #e0b341; box-shadow: 0 0 8px rgba(224,179,65,0.6); border-color: #9a6700; }
+.zone-light-text { font-weight: 700; font-size: 1.02rem; }
+.zone-light-reason { flex: 1 1 320px; font-size: 0.86rem; color: #33565e; line-height: 1.5; }
+.zone-code-chip {
+  display: inline-block; padding: 0.1rem 0.45rem; margin: 0 0.15rem;
+  border-radius: 6px; background: #e7f4f7; border: 1px solid #c4e2e9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem; color: #155e6b;
+}
+.bypass-table td.reason-cell { color: var(--danger); min-width: 220px; }
+.bypass-ok { color: var(--ok); font-weight: 700; }
+.bypass-bad { color: var(--danger); font-weight: 700; }

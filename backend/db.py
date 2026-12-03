@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS lane_zone (
     lane_code TEXT NOT NULL UNIQUE,
     zone_name TEXT NOT NULL,
     temp_set_c REAL NOT NULL,
+    zone_code TEXT,
     status TEXT NOT NULL DEFAULT '停用',
     note TEXT,
     created_at TEXT NOT NULL,
@@ -32,10 +33,89 @@ CREATE TABLE IF NOT EXISTS intake_lot (
     product_sku TEXT NOT NULL,
     qty INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT '影收',
+    zone_code TEXT,
     actor TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- coldspan-11：冷链快照表，精确温区码凿入此处（箱面快照的权威码集合）。
+CREATE TABLE IF NOT EXISTS cold_chain_snapshot (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    box_code TEXT NOT NULL UNIQUE,
+    lot_no TEXT,
+    zone_code TEXT NOT NULL,
+    zone_name TEXT,
+    temp_target_c REAL,
+    source TEXT NOT NULL DEFAULT '冷链快照',
+    snapshot_at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- coldspan-11：中转旁路账册——错温区收货被拒后，影子逐笔落账（只增不改）。
+CREATE TABLE IF NOT EXISTS bypass_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shadow_no TEXT NOT NULL UNIQUE,
+    fingerprint TEXT NOT NULL,
+    box_code TEXT NOT NULL,
+    lot_no TEXT,
+    lane_code TEXT NOT NULL,
+    lane_zone_code TEXT NOT NULL,
+    box_zone_code TEXT NOT NULL,
+    temp_set_c REAL,
+    temp_target_c REAL,
+    reason TEXT NOT NULL,
+    track TEXT NOT NULL DEFAULT '中转旁路账册',
+    actor TEXT NOT NULL,
+    seat TEXT,
+    status TEXT NOT NULL DEFAULT '错区旁路',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bypass_ledger_fp ON bypass_ledger(fingerprint);
+CREATE INDEX IF NOT EXISTS idx_bypass_ledger_box ON bypass_ledger(box_code);
+
+-- coldspan-11：旁路指纹集——同一错配集合的确定性指纹，收货屏改读此集的错区条。
+CREATE TABLE IF NOT EXISTS bypass_fingerprint (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT NOT NULL UNIQUE,
+    box_code TEXT NOT NULL,
+    lane_code TEXT NOT NULL,
+    lane_zone_code TEXT NOT NULL,
+    box_zone_code TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '错区条',
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    last_ledger_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bypass_fp_box ON bypass_fingerprint(box_code);
+
+-- coldspan-11：廊道占用锁（归属 excursion_svc 写口），活跃占用按 廊道键+箱 唯一。
+CREATE TABLE IF NOT EXISTS lane_occupation (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lock_key TEXT NOT NULL UNIQUE,
+    occ_key TEXT NOT NULL,
+    lane_code TEXT NOT NULL,
+    zone_code TEXT,
+    box_code TEXT NOT NULL,
+    fingerprint TEXT,
+    actor TEXT NOT NULL,
+    seat TEXT,
+    status TEXT NOT NULL DEFAULT '占用中',
+    claimed_at TEXT NOT NULL,
+    released_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_lane_occupation_active
+    ON lane_occupation(occ_key, box_code) WHERE status = '占用中';
+CREATE INDEX IF NOT EXISTS idx_lane_occupation_key ON lane_occupation(occ_key, box_code);
 
 CREATE TABLE IF NOT EXISTS logger_bind (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -134,15 +214,35 @@ BUSINESS_TABLES = (
     "handoff_survey",
 )
 
+# coldspan-11 旁路/锁辅助账表：各有专属服务读口，不进主链八表计数注册表。
+F11_AUX_TABLES = (
+    "cold_chain_snapshot",
+    "bypass_ledger",
+    "bypass_fingerprint",
+    "lane_occupation",
+)
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """旧库增量补列（CREATE TABLE IF NOT EXISTS 不会给已存在的表加列）。"""
+    lane_cols = {r["name"] for r in conn.execute("PRAGMA table_info(lane_zone)").fetchall()}
+    if "zone_code" not in lane_cols:
+        conn.execute("ALTER TABLE lane_zone ADD COLUMN zone_code TEXT")
+    intake_cols = {r["name"] for r in conn.execute("PRAGMA table_info(intake_lot)").fetchall()}
+    if "zone_code" not in intake_cols:
+        conn.execute("ALTER TABLE intake_lot ADD COLUMN zone_code TEXT")
+
+
 def ensure_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
         conn.executescript(SCHEMA_SQL)
+        _migrate_schema(conn)
         conn.commit()
 
 

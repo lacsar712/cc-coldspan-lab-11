@@ -13,16 +13,18 @@ def seed_data() -> None:
             return
         ts = now_iso()
         lanes = [
-            ("L-A2", "A2冷冻廊", -20.0, "启用", "疫苗主廊"),
-            ("L-B5", "B5冷藏廊", 2.0, "启用", "普通冷藏"),
-            ("L-C1", "C1停用廊", 5.0, "停用", "检修中"),
-            ("L-D9", "D9深冷廊", -70.0, "启用", "超低温"),
-            ("L-E3", "E3过渡廊", 8.0, "启用", "短驳"),
+            ("L-A2", "A2冷冻廊", -20.0, "ZC-A2-FRZ20", "启用", "疫苗主廊"),
+            ("L-B5", "B5冷藏廊", 2.0, "ZC-B5-CHL02", "启用", "普通冷藏"),
+            ("L-C1", "C1停用廊", 5.0, "ZC-C1-CHL05", "停用", "检修中"),
+            ("L-D9", "D9深冷廊", -70.0, "ZC-D9-ULT70", "启用", "超低温"),
+            ("L-E3", "E3过渡廊", 8.0, "ZC-E3-CHL08", "启用", "短驳"),
         ]
-        for code, name, temp, st, note in lanes:
+        lane_zone_code = {code: zcode for code, _name, _temp, zcode, _st, _note in lanes}
+        for code, name, temp, zcode, st, note in lanes:
             conn.execute(
-                "INSERT INTO lane_zone(lane_code, zone_name, temp_set_c, status, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-                (code, name, temp, st, note, ts, ts),
+                "INSERT INTO lane_zone(lane_code, zone_name, temp_set_c, zone_code, status, note, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (code, name, temp, zcode, st, note, ts, ts),
             )
         boxes = [
             ("BOX-海岚01", "L-A2", "SKU-VAX-9", 120, "正式收货", "LOG-9001"),
@@ -34,8 +36,10 @@ def seed_data() -> None:
         ]
         for i, (box, lane, sku, qty, st, logger) in enumerate(boxes, 1):
             conn.execute(
-                "INSERT INTO intake_lot(lot_no, box_code, lane_code, product_sku, qty, status, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                (f"LOT-{i:03d}", box, lane, sku, qty, st, "seed", ts, ts),
+                "INSERT INTO intake_lot(lot_no, box_code, lane_code, product_sku, qty, status, zone_code, actor, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (f"LOT-{i:03d}", box, lane, sku, qty, st,
+                 lane_zone_code.get(lane), "seed", ts, ts),
             )
             if logger:
                 conn.execute(

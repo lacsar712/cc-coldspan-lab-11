@@ -11,8 +11,10 @@ from litestar.static_files import create_static_files_router
 from routes_api import API_HANDLERS
 from routes_pages import PAGE_HANDLERS
 from seed import seed_data
+from f11_case import seed_f11_scene
 
 seed_data()
+seed_f11_scene()
 
 FRONTEND = Path(os.environ.get("COLDSPAN_FRONTEND", str(Path(__file__).resolve().parents[1] / "frontend")))
 

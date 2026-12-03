@@ -27,11 +27,21 @@
         <label>到件批号<input name="lot_no" type="text" required /></label>
         <label>箱号<input name="box_code" type="text" required /></label>
         <label>廊道编码<input name="lane_code" type="text" required /></label>
+        <label>温区码（箱面冷链精确码）<input name="zone_code" type="text" placeholder="如 F11-ZC-FRZ-18" /></label>
         <label>品规<input name="product_sku" type="text" required /></label>
         <label>件数<input name="qty" type="number" required /></label>
         <label>状态（影收/正式收货）<input name="status" type="text" required /></label>
         <button type="submit" data-write-only>提交本页写入</button>
       </form>
+    </section>
+    <section class="panel panel-bypass">
+      <div class="panel-head">
+        <h2>旁路指纹集 · 错区条与拒因（coldspan-11）</h2>
+        <button type="button" id="btn-bypass-refresh">刷新旁路</button>
+      </div>
+      <p class="chain-note">核对精确温区码后提交正式收货：错配立时拒回刷，错区影子同事务双写中转旁路账册与指纹集；本屏改读旁路指纹集错区条。</p>
+      <div id="bypass-table" class="table-host"></div>
+      <pre id="bypass-recon" class="summary-box"></pre>
     </section>
     <section class="panel panel-secondary">
       <h2>本页汇总</h2>
